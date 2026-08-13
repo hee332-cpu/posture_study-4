@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Posture Study Monitor V4</title>
+<style>
+:root{
+  --bg:#f6f7fb;--card:#fff;--text:#172033;--muted:#667085;--line:#e4e7ec;
+  --primary:#2563eb;--good:#0f9f6e;--warn:#d97706;--bad:#dc2626;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.wrap{max-width:760px;margin:0 auto;padding:14px}
+h1{font-size:22px;margin:6px 0 4px}
+.sub{font-size:13px;color:var(--muted);margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.video-box{position:relative;aspect-ratio:3/4;background:#111827;border-radius:14px;overflow:hidden}
+video,canvas#poseCanvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.status{margin-top:10px;padding:10px;border-radius:10px;font-weight:700;text-align:center;background:#eef2ff}
+.status.good{background:#dcfce7;color:#166534}
+.status.warn{background:#fef3c7;color:#92400e}
+.status.bad{background:#fee2e2;color:#991b1b}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+button{
+  min-height:48px;border:0;border-radius:12px;padding:10px 12px;
+  font:inherit;font-weight:800;background:var(--primary);color:#fff;
+  cursor:pointer;touch-action:manipulation;
+}
+button.secondary{background:#344054}
+button.light{background:#eaecf0;color:#1d2939}
+button:disabled{opacity:.45;cursor:not-allowed}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+label{font-size:13px;font-weight:700}
+select,input{width:100%;min-height:44px;margin-top:5px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;font:inherit}
+.metric{border:1px solid var(--line);border-radius:12px;padding:10px}
+.metric .k{font-size:12px;color:var(--muted)}
+.metric .v{font-size:21px;font-weight:800;margin-top:3px}
+.timer{font-size:34px;font-weight:850}
+.small{font-size:12px;color:var(--muted);line-height:1.45}
+.log{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;background:#0f172a;color:#e2e8f0;border-radius:12px;padding:10px;white-space:pre-wrap;min-height:120px}
+canvas.graph{display:block;position:static;width:100%;height:220px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:8px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+.stretch{display:none;margin-top:10px;padding:12px;border-radius:12px;background:#eef4ff}
+.stretch.show{display:block}
+@media(min-width:650px){.video-box{aspect-ratio:4/3}.controls{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Posture Study Monitor V4</h1>
+  <div class="sub">iPhone Safari용 · 카메라 우선 실행 · MediaPipe 진단 포함</div>
+
+  <div class="card">
+    <div class="video-box">
+      <video id="video" autoplay playsinline muted></video>
+      <canvas id="poseCanvas"></canvas>
+    </div>
+    <div id="status" class="status">1단계: 카메라 시작 버튼을 눌러주세요.</div>
+    <div class="controls">
+      <button id="cameraBtn" type="button">카메라 시작</button>
+      <button id="modelBtn" type="button" class="secondary">자세 인식 시작</button>
+      <button id="calibrateBtn" type="button" class="secondary" disabled>기준 자세 등록</button>
+      <button id="studyBtn" type="button" disabled>실험 시작</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <b>진단 상태</b>
+    <div id="diag" class="log">앱 로드 완료</div>
+  </div>
+
+  <div class="card">
+    <div class="grid2">
+      <label>실험 조건
+        <select id="condition">
+          <option value="no_alert">A. 알림 없음</option>
+          <option value="posture_alert">B. 자세 알림</option>
+          <option value="posture_stretch">C. 자세 알림 + 스트레칭</option>
+        </select>
+      </label>
+      <label>측정 간격(초)
+        <input id="sampleInterval" type="number" min="2" max="60" value="5">
+      </label>
+      <label>스트레칭 주기(분)
+        <input id="studyCycle" type="number" min="1" max="180" value="60">
+      </label>
+      <label>스트레칭 시간(분)
+        <input id="stretchLength" type="number" min="1" max="30" value="3">
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="timer" id="studyTimer">00:00:00</div>
+    <div class="small" id="conditionText">조건: 알림 없음</div>
+    <div class="grid2" style="margin-top:10px">
+      <div class="metric"><div class="k">목-몸통 각도</div><div id="neckAngle" class="v">-</div></div>
+      <div class="metric"><div class="k">몸통 기울기</div><div id="torsoAngle" class="v">-</div></div>
+      <div class="metric"><div class="k">기준 대비 편차</div><div id="deviation" class="v">-</div></div>
+      <div class="metric"><div class="k">바른 자세 유지율</div><div id="goodRate" class="v">-</div></div>
+      <div class="metric"><div class="k">자세 이탈 횟수</div><div id="eventCount" class="v">0</div></div>
+      <div class="metric"><div class="k">다음 스트레칭</div><div id="nextStretch" class="v" style="font-size:17px">-</div></div>
+    </div>
+    <div id="stretchBox" class="stretch">
+      <b>스트레칭 시간</b>
+      <div id="stretchTimer" style="font-size:30px;font-weight:800;margin:4px 0">03:00</div>
+      <div class="small">목 좌우 늘리기 · 어깨 돌리기 · 허리 펴기 · 잠깐 걷기</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <b>시간에 따른 자세 편차</b>
+    <canvas id="trendCanvas" class="graph" width="700" height="220"></canvas>
+  </div>
+
+  <div class="card">
+    <b>5분 구간별 바른 자세 유지율</b>
+    <canvas id="bucketCanvas" class="graph" width="700" height="220"></canvas>
+  </div>
+
+  <div class="card">
+    <b>자세 이상 기록</b>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>시각</th><th>경과</th><th>목 편차</th><th>몸통 편차</th></tr></thead>
+        <tbody id="eventBody"><tr><td colspan="4">아직 기록이 없습니다.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="controls">
+      <button id="exportBtn" type="button" class="secondary">현재 CSV 저장</button>
+      <button id="resetBtn" type="button" class="light">현재 기록 초기화</button>
+    </div>
+  </div>
+
+  <div class="small">과학탐구용 프로토타입이며 의료 진단용 도구가 아닙니다.</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+const $=id=>document.getElementById(id);
+const video=$("video"),canvas=$("poseCanvas"),ctx=canvas.getContext("2d");
+const cameraBtn=$("cameraBtn"),modelBtn=$("modelBtn"),calibrateBtn=$("calibrateBtn"),studyBtn=$("studyBtn");
+const status=$("status"),diag=$("diag"),condition=$("condition"),sampleInterval=$("sampleInterval"),studyCycle=$("studyCycle"),stretchLength=$("stretchLength");
+const studyTimer=$("studyTimer"),conditionText=$("conditionText"),neckAngle=$("neckAngle"),torsoAngle=$("torsoAngle"),deviation=$("deviation"),goodRate=$("goodRate"),eventCount=$("eventCount"),nextStretch=$("nextStretch");
+const stretchBox=$("stretchBox"),stretchTimer=$("stretchTimer"),eventBody=$("eventBody"),trendCanvas=$("trendCanvas"),bucketCanvas=$("bucketCanvas");
+
+let stream=null,cameraReady=false,modelReady=false,poseLandmarker=null,drawingUtils=null,poseConnections=null;
+let baseline=null,recent=[],lastVideoTime=-1,lastLoop=performance.now();
+let studying=false,activeSec=0,cycleRemain=3600,stretchRemain=180,stretchMode=false;
+let samples=[],events=[],totalFrames=0,goodFrames=0,lastSample=-Infinity,badSince=null,latched=false;
+const THRESHOLD_NECK=14,THRESHOLD_TORSO=10,BAD_MS=5000;
+
+function addDiag(msg){diag.textContent += "\n"+msg;}
+addDiag(location.protocol==="https:"?"✓ HTTPS 연결":"⚠ HTTPS가 아님: "+location.protocol);
+addDiag(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia?"✓ 카메라 API 사용 가능":"✕ 카메라 API 사용 불가");
+addDiag("✓ 버튼 이벤트 준비 완료");
+
+function label(v){return {no_alert:"알림 없음",posture_alert:"자세 알림",posture_stretch:"자세 알림 + 스트레칭"}[v]||v}
+function fmt(sec){sec=Math.max(0,Math.floor(sec));const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=sec%60;return h?`${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`:`${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`}
+function mid(a,b){return{x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+function ang(a,b,c){const ab={x:a.x-b.x,y:a.y-b.y},cb={x:c.x-b.x,y:c.y-b.y};const d=ab.x*cb.x+ab.y*cb.y,m1=Math.hypot(ab.x,ab.y),m2=Math.hypot(cb.x,cb.y);if(!m1||!m2)return null;return Math.acos(Math.max(-1,Math.min(1,d/(m1*m2))))*180/Math.PI}
+function tilt(a,b){return Math.abs(Math.atan2(b.x-a.x,b.y-a.y)*180/Math.PI)}
+function metrics(lm){const ear=mid(lm[7],lm[8]),sh=mid(lm[11],lm[12]),hip=mid(lm[23],lm[24]);return{neckAngle:ang(ear,sh,hip),torsoAngle:tilt(sh,hip)}}
+
+function tone(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext,ac=new AC(),o=ac.createOscillator(),g=ac.createGain();
+    o.connect(g);g.connect(ac.destination);o.frequency.value=900;g.gain.value=.08;o.start();setTimeout(()=>{o.stop();ac.close()},300);
+  }catch(e){}
+}
+
+cameraBtn.addEventListener("click",async()=>{
+  addDiag("→ 카메라 시작 버튼 클릭됨");
+  status.className="status";
+  status.textContent="카메라 권한을 요청하는 중...";
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) throw new Error("getUserMedia API 없음");
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:720},height:{ideal:1280}},audio:false});
+    addDiag("✓ 카메라 권한 허용");
+    video.srcObject=stream;
+    await video.play();
+    cameraReady=true;
+    cameraBtn.disabled=true;
+    cameraBtn.textContent="카메라 실행 중";
+    status.className="status good";
+    status.textContent="카메라가 켜졌습니다. 이제 자세 인식 시작을 누르세요.";
+    addDiag("✓ 카메라 영상 시작");
+  }catch(err){
+    addDiag("✕ 카메라 오류: "+(err.name||"Error")+" / "+(err.message||""));
+    status.className="status bad";
+    status.textContent="카메라 실행 실패. Safari의 카메라 권한과 HTTPS를 확인하세요.";
+  }
+});
+
+modelBtn.addEventListener("click",async()=>{
+  addDiag("→ 자세 인식 시작 버튼 클릭됨");
+  if(!cameraReady){
+    status.className="status warn";
+    status.textContent="먼저 카메라를 시작하세요.";
+    return;
+  }
+  try{
+    status.className="status";
+    status.textContent="MediaPipe JS를 불러오는 중...";
+    const mod=await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/+esm");
+    addDiag("✓ MediaPipe JS 모듈 로드");
+    const vision=await mod.FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22/wasm");
+    addDiag("✓ MediaPipe WASM 로드");
+    poseLandmarker=await mod.PoseLandmarker.createFromOptions(vision,{
+      baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"},
+      runningMode:"VIDEO",
+      numPoses:1,
+      minPoseDetectionConfidence:.5,
+      minPosePresenceConfidence:.5,
+      minTrackingConfidence:.5
+    });
+    drawingUtils=new mod.DrawingUtils(ctx);
+    poseConnections=mod.PoseLandmarker.POSE_CONNECTIONS;
+    modelReady=true;
+    modelBtn.disabled=true;
+    modelBtn.textContent="자세 인식 실행 중";
+    calibrateBtn.disabled=false;
+    studyBtn.disabled=false;
+    status.className="status good";
+    status.textContent="자세 인식 준비 완료. 바르게 앉고 기준 자세를 등록하세요.";
+    addDiag("✓ Pose 모델 로드 완료");
+    lastLoop=performance.now();
+    requestAnimationFrame(loop);
+  }catch(err){
+    addDiag("✕ MediaPipe 오류: "+(err.name||"Error")+" / "+(err.message||""));
+    status.className="status bad";
+    status.textContent="MediaPipe 로드 실패. 진단 상태 마지막 줄을 확인하세요.";
+  }
+});
+
+calibrateBtn.addEventListener("click",()=>{
+  if(recent.length<5){status.className="status warn";status.textContent="측정값이 충분하지 않습니다. 몇 초 뒤 다시 누르세요.";return}
+  const arr=recent.slice(-40),avg=k=>arr.reduce((s,v)=>s+v[k],0)/arr.length;
+  baseline={neckAngle:avg("neckAngle"),torsoAngle:avg("torsoAngle")};
+  addDiag(`✓ 기준 자세 등록: 목 ${baseline.neckAngle.toFixed(1)}°, 몸통 ${baseline.torsoAngle.toFixed(1)}°`);
+  status.className="status good";status.textContent="기준 자세가 등록되었습니다.";
+});
+
+condition.addEventListener("change",()=>conditionText.textContent="조건: "+label(condition.value));
+
+studyBtn.addEventListener("click",()=>{
+  if(!baseline){status.className="status warn";status.textContent="먼저 기준 자세를 등록하세요.";return}
+  studying=!studying;
+  if(studying){
+    activeSec=0;lastLoop=performance.now();lastSample=-Infinity;samples=[];events=[];totalFrames=0;goodFrames=0;badSince=null;latched=false;
+    cycleRemain=Number(studyCycle.value)*60;stretchRemain=Number(stretchLength.value)*60;stretchMode=false;
+    studyBtn.textContent="실험 종료";studyBtn.className="secondary";
+    eventBody.innerHTML='<tr><td colspan="4">아직 기록이 없습니다.</td></tr>';
+    addDiag("✓ 실험 시작: "+label(condition.value));
+    drawAll();
+  }else{
+    studyBtn.textContent="실험 재개";stretchMode=false;stretchBox.classList.remove("show");
+    addDiag("■ 실험 일시 종료");
+  }
+});
+
+$("resetBtn").addEventListener("click",()=>{
+  studying=false;activeSec=0;samples=[];events=[];totalFrames=0;goodFrames=0;badSince=null;latched=false;stretchMode=false;
+  studyTimer.textContent="00:00:00";goodRate.textContent="-";eventCount.textContent="0";nextStretch.textContent="-";
+  studyBtn.textContent="실험 시작";studyBtn.className="";
+  eventBody.innerHTML='<tr><td colspan="4">아직 기록이 없습니다.</td></tr>';
+  drawAll();addDiag("↺ 현재 측정 기록 초기화");
+});
+
+$("exportBtn").addEventListener("click",()=>{
+  if(!samples.length){alert("저장할 측정 데이터가 없습니다.");return}
+  const rows=[["date","clock_time","elapsed_seconds","condition","neck_angle","torso_angle","neck_deviation","torso_deviation","max_deviation","posture"]];
+  samples.forEach(s=>rows.push([s.date,s.clockTime,s.elapsedSeconds,s.condition,s.neckAngle,s.torsoAngle,s.neckDeviation,s.torsoDeviation,s.maxDeviation,s.posture]));
+  const esc=v=>/[,"\n]/.test(String(v))?`"${String(v).replaceAll('"','""')}"`:String(v);
+  const blob=new Blob(["\uFEFF"+rows.map(r=>r.map(esc).join(",")).join("\n")],{type:"text/csv;charset=utf-8"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="posture_measurements.csv";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+
+function addBadEvent(nd,td){
+  const d=new Date(),e={clockTime:d.toLocaleTimeString("ko-KR",{hour12:false}),elapsedSeconds:Math.round(activeSec),neckDeviation:+nd.toFixed(2),torsoDeviation:+td.toFixed(2)};
+  events.push(e);eventCount.textContent=events.length;
+  eventBody.innerHTML=events.map(x=>`<tr><td>${x.clockTime}</td><td>${fmt(x.elapsedSeconds)}</td><td>${x.neckDeviation}°</td><td>${x.torsoDeviation}°</td></tr>`).join("");
+}
+function record(m,nd,td,isGood){
+  const d=new Date(),s={date:d.toISOString().slice(0,10),clockTime:d.toLocaleTimeString("ko-KR",{hour12:false}),elapsedSeconds:Math.round(activeSec),condition:condition.value,neckAngle:+m.neckAngle.toFixed(2),torsoAngle:+m.torsoAngle.toFixed(2),neckDeviation:+nd.toFixed(2),torsoDeviation:+td.toFixed(2),maxDeviation:+Math.max(nd,td).toFixed(2),posture:isGood?"good":"bad"};
+  samples.push(s);drawAll();
+}
+function clearGraph(c){const g=c.getContext("2d");g.clearRect(0,0,c.width,c.height);g.fillStyle="#667085";g.font="12px -apple-system";return g}
+function drawTrend(){
+  const g=clearGraph(trendCanvas),w=trendCanvas.width,h=trendCanvas.height,p=34;
+  g.strokeStyle="#d0d5dd";g.beginPath();g.moveTo(p,10);g.lineTo(p,h-p);g.lineTo(w-10,h-p);g.stroke();
+  if(!samples.length){g.fillText("측정이 시작되면 그래프가 표시됩니다.",p+10,h/2);return}
+  const max=Math.max(20,...samples.map(s=>s.maxDeviation)),maxT=Math.max(60,...samples.map(s=>s.elapsedSeconds));
+  g.strokeStyle="#2563eb";g.lineWidth=2;g.beginPath();
+  samples.forEach((s,i)=>{const x=p+(w-p-12)*(s.elapsedSeconds/maxT),y=(h-p)-((h-p-18)*(s.maxDeviation/max));i?g.lineTo(x,y):g.moveTo(x,y)});
+  g.stroke();g.fillStyle="#667085";g.fillText("경과 시간",w-72,h-8);g.fillText("편차°",4,16);
+}
+function drawBuckets(){
+  const g=clearGraph(bucketCanvas),w=bucketCanvas.width,h=bucketCanvas.height,p=34;
+  g.strokeStyle="#d0d5dd";g.beginPath();g.moveTo(p,10);g.lineTo(p,h-p);g.lineTo(w-10,h-p);g.stroke();
+  if(!samples.length){g.fillText("측정이 시작되면 그래프가 표시됩니다.",p+10,h/2);return}
+  const groups={};samples.forEach(s=>{const i=Math.floor(s.elapsedSeconds/300);groups[i]??={g:0,t:0};groups[i].t++;if(s.posture==="good")groups[i].g++});
+  const ks=Object.keys(groups).map(Number).sort((a,b)=>a-b),area=w-p-15,bw=Math.max(12,area/(ks.length*1.5));
+  g.fillStyle="#2563eb";
+  ks.forEach((k,i)=>{const rate=groups[k].g/groups[k].t*100,x=p+12+i*(area/ks.length),bh=(h-p-20)*(rate/100);g.fillRect(x,h-p-bh,bw,bh);g.fillStyle="#667085";g.font="10px -apple-system";g.fillText(`${k*5}`,x,h-p+13);g.fillStyle="#2563eb"});
+  g.fillStyle="#667085";g.fillText("분",w-28,h-8);g.fillText("%",8,16);
+}
+function drawAll(){drawTrend();drawBuckets()}
+
+function loop(){
+  const now=performance.now(),delta=(now-lastLoop)/1000;lastLoop=now;
+  if(studying){
+    if(stretchMode){
+      stretchRemain-=delta;
+      if(stretchRemain<=0){stretchMode=false;stretchBox.classList.remove("show");cycleRemain=Number(studyCycle.value)*60;stretchRemain=Number(stretchLength.value)*60;tone()}
+    }else{
+      activeSec+=delta;
+      if(condition.value==="posture_stretch"){
+        cycleRemain-=delta;
+        if(cycleRemain<=0){stretchMode=true;stretchRemain=Number(stretchLength.value)*60;stretchBox.classList.add("show");tone()}
+      }
+    }
+    studyTimer.textContent=fmt(activeSec);
+    nextStretch.textContent=condition.value==="posture_stretch"?(stretchMode?"스트레칭 중":fmt(cycleRemain)):"사용 안 함";
+    stretchTimer.textContent=fmt(stretchRemain);
+  }
+
+  if(modelReady&&poseLandmarker&&video.readyState>=2&&video.currentTime!==lastVideoTime){
+    lastVideoTime=video.currentTime;
+    canvas.width=video.videoWidth;canvas.height=video.videoHeight;ctx.clearRect(0,0,canvas.width,canvas.height);
+    try{
+      const res=poseLandmarker.detectForVideo(video,now);
+      if(res.landmarks&&res.landmarks.length){
+        const lm=res.landmarks[0];
+        if(poseConnections) drawingUtils.drawConnectors(lm,poseConnections,{lineWidth:3});
+        drawingUtils.drawLandmarks(lm,{radius:3});
+        const m=metrics(lm);
+        if(m&&Number.isFinite(m.neckAngle)&&Number.isFinite(m.torsoAngle)){
+          recent.push(m);if(recent.length>100)recent.shift();
+          neckAngle.textContent=m.neckAngle.toFixed(1)+"°";
+          torsoAngle.textContent=m.torsoAngle.toFixed(1)+"°";
+          if(baseline){
+            const nd=Math.abs(m.neckAngle-baseline.neckAngle),td=Math.abs(m.torsoAngle-baseline.torsoAngle),good=nd<=THRESHOLD_NECK&&td<=THRESHOLD_TORSO;
+            deviation.textContent=Math.max(nd,td).toFixed(1)+"°";
+            if(studying&&!stretchMode){
+              totalFrames++;if(good)goodFrames++;
+              goodRate.textContent=(goodFrames/totalFrames*100).toFixed(1)+"%";
+              if(now-lastSample>=Math.max(2,Number(sampleInterval.value))*1000){lastSample=now;record(m,nd,td,good)}
+            }
+            if(good){
+              badSince=null;latched=false;status.className="status good";status.textContent="좋은 자세입니다.";
+            }else{
+              if(!badSince)badSince=now;
+              if(now-badSince>=BAD_MS){
+                status.className="status bad";status.textContent="자세를 바로 해주세요.";
+                if(studying&&!stretchMode&&!latched){addBadEvent(nd,td);latched=true;if(condition.value!=="no_alert")tone()}
+              }else{
+                status.className="status warn";status.textContent="자세 편차 감지 중...";
+              }
+            }
+          }
+        }
+      }
+    }catch(err){
+      addDiag("✕ 실시간 자세 분석 오류: "+(err.message||err));
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+drawAll();
+conditionText.textContent="조건: "+label(condition.value);
+})();
+</script>
+</body>
+</html>
